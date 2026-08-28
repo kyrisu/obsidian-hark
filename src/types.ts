@@ -1,3 +1,5 @@
+import type { EngineId } from "./tts/engine/types";
+
 export interface SentenceTiming {
 	index: number;
 	startTime: number;
@@ -54,6 +56,8 @@ export interface PluginSettings {
 	prefetchLookahead: number;
 	cacheMaxBytes: number;
 	floatingPlayerPosition: { x: number; y: number } | null;
+	engine?: EngineId; // absent -> "gemini"
+	voiceByEngine?: Partial<Record<EngineId, string>>; // absent -> { gemini: voiceId }
 }
 
 export const DEFAULT_SETTINGS: PluginSettings = {

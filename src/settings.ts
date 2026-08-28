@@ -1,9 +1,10 @@
 import { App, Notice, PluginSettingTab, Setting } from "obsidian";
 import type HarkPlugin from "./main";
 import { GEMINI_API_KEY_SECRET_ID } from "./types";
-import { GEMINI_VOICES, type GeminiVoice } from "./tts/voices";
 import { validateApiKey } from "./tts/GeminiTtsClient";
 import { VoicePreview } from "./tts/VoicePreview";
+import { resolveEngineVoice } from "./tts/engine/settingsVoice";
+import type { EngineVoice } from "./tts/engine/types";
 import { ClearCacheModal } from "./ui/ClearCacheModal";
 import { MAX_RATE, MIN_RATE } from "./playback/rate";
 import { formatBytes } from "./utils/format";
@@ -22,7 +23,7 @@ export class HarkSettingTab extends PluginSettingTab {
 		public plugin: HarkPlugin,
 	) {
 		super(app, plugin);
-		this.voicePreview = new VoicePreview(() => this.plugin.getApiKey());
+		this.voicePreview = new VoicePreview(this.plugin.selectEngine());
 	}
 
 	display(): void {
@@ -101,17 +102,22 @@ export class HarkSettingTab extends PluginSettingTab {
 	private renderVoice(containerEl: HTMLElement): void {
 		new Setting(containerEl).setName("Voice").setHeading();
 
+		const engine = this.plugin.selectEngine();
+		const voices = engine.listVoices();
+		const currentVoice = () =>
+			resolveEngineVoice(this.plugin.settings, engine);
+
 		new Setting(containerEl)
 			.setName("Voice")
 			.setDesc("Gemini voice used to read notes aloud.")
 			.addDropdown((dd) => {
-				for (const voice of GEMINI_VOICES) {
+				for (const voice of voices) {
 					dd.addOption(
 						voice.id,
 						`${voice.displayName} (${genderLabel(voice.gender)})`,
 					);
 				}
-				dd.setValue(this.plugin.settings.voiceId);
+				dd.setValue(currentVoice());
 				dd.onChange(async (value) => {
 					this.plugin.settings.voiceId = value;
 					await this.plugin.saveSettings();
@@ -122,13 +128,11 @@ export class HarkSettingTab extends PluginSettingTab {
 					.setIcon("play")
 					.setButtonText("Preview")
 					.onClick(() => {
-						this.voicePreview
-							.play(this.plugin.settings.voiceId)
-							.catch((err) => {
-								new Notice(
-									`Voice preview failed: ${err instanceof Error ? err.message : String(err)}`,
-								);
-							});
+						this.voicePreview.play(currentVoice()).catch((err) => {
+							new Notice(
+								`Voice preview failed: ${err instanceof Error ? err.message : String(err)}`,
+							);
+						});
 					}),
 			);
 	}
@@ -224,7 +228,7 @@ export class HarkSettingTab extends PluginSettingTab {
 	}
 }
 
-function genderLabel(gender: GeminiVoice["gender"]): string {
+function genderLabel(gender: EngineVoice["gender"]): string {
 	if (gender === "F") return "Female";
 	if (gender === "M") return "Male";
 	return "Neutral";

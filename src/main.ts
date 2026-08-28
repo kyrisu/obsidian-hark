@@ -9,7 +9,8 @@ import {
 import { HarkSettingTab } from "./settings";
 import { groupParagraphs, parseParagraphs } from "./editor/paragraphParser";
 import { paragraphsFromSelection } from "./editor/selectionReader";
-import { ACTIVE_TTS_MODEL } from "./tts/GeminiTtsClient";
+import { GeminiEngine } from "./tts/engine/GeminiEngine";
+import type { TtsEngine } from "./tts/engine/types";
 import {
 	activeEditorView,
 	applyHighlight,
@@ -36,6 +37,7 @@ export default class HarkPlugin extends Plugin {
 	settings!: PluginSettings;
 	cache!: Cache;
 	synthesizer!: Synthesizer;
+	geminiEngine!: GeminiEngine;
 	player!: Player;
 	playbackQueue: PlaybackQueue | null = null;
 
@@ -50,7 +52,10 @@ export default class HarkPlugin extends Plugin {
 			this.settings.cacheMaxBytes,
 		);
 		await this.cache.init();
-		this.synthesizer = new Synthesizer(this.cache, () => this.getApiKey());
+		this.geminiEngine = new GeminiEngine(() => this.getApiKey());
+		this.synthesizer = new Synthesizer(this.cache, () =>
+			this.selectEngine(),
+		);
 		this.readingHighlighter = new ReadingHighlighter(() => {
 			const view = this.app.workspace.getActiveViewOfType(MarkdownView);
 			return view && view.getMode() === "preview" ? view : null;
@@ -210,6 +215,10 @@ export default class HarkPlugin extends Plugin {
 		return this.app.secretStorage.getSecret(GEMINI_API_KEY_SECRET_ID) ?? "";
 	}
 
+	selectEngine(): TtsEngine {
+		return this.geminiEngine;
+	}
+
 	onunload() {
 		this.playbackQueue?.stop();
 		this.player?.dispose();
@@ -238,7 +247,7 @@ export default class HarkPlugin extends Plugin {
 		const groups = groupParagraphs(
 			selected,
 			0,
-			ACTIVE_TTS_MODEL.maxRequestBytes,
+			this.selectEngine().chunkBudget.max,
 		);
 		await this.startPlayback(groups);
 	}
@@ -267,7 +276,7 @@ export default class HarkPlugin extends Plugin {
 		const groups = groupParagraphs(
 			paragraphs,
 			pickStart(paragraphs),
-			ACTIVE_TTS_MODEL.maxRequestBytes,
+			this.selectEngine().chunkBudget.max,
 		);
 		await this.startPlayback(groups);
 	}

@@ -5,6 +5,11 @@ import {
 } from "obsidian";
 import type { TtsModel } from "../types";
 import { pcmDurationSec, pcmToWav } from "./wav";
+import {
+	RequestAbortedError,
+	RequestTooLargeError,
+	SynthesisError,
+} from "./engine/types";
 
 const ENDPOINT_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 
@@ -33,32 +38,6 @@ export interface SpeechResult {
 	sampleRate: number;
 }
 
-export class GeminiTtsError extends Error {
-	constructor(
-		message: string,
-		readonly status?: number,
-	) {
-		super(message);
-		this.name = "GeminiTtsError";
-	}
-}
-
-export class RequestTooLargeError extends GeminiTtsError {
-	constructor(byteLength: number) {
-		super(
-			`Paragraph is ${byteLength} bytes, over the ${ACTIVE_TTS_MODEL.maxRequestBytes}-byte per-request cap.`,
-		);
-		this.name = "RequestTooLargeError";
-	}
-}
-
-export class RequestAbortedError extends GeminiTtsError {
-	constructor() {
-		super("Request aborted.");
-		this.name = "RequestAbortedError";
-	}
-}
-
 interface InlineData {
 	mimeType?: string;
 	data?: string;
@@ -82,7 +61,11 @@ export async function synthesizeSpeech(
 ): Promise<SpeechResult> {
 	const byteLength = new TextEncoder().encode(req.text).byteLength;
 	if (byteLength > ACTIVE_TTS_MODEL.maxRequestBytes)
-		throw new RequestTooLargeError(byteLength);
+		throw new RequestTooLargeError(
+			`Paragraph is ${byteLength} bytes, over the ${ACTIVE_TTS_MODEL.maxRequestBytes}-byte per-request cap.`,
+			byteLength,
+			"bytes",
+		);
 	if (req.signal?.aborted) throw new RequestAbortedError();
 
 	const body = JSON.stringify({
@@ -121,13 +104,13 @@ export async function synthesizeSpeech(
 	}
 
 	if (parsed.error) {
-		throw new GeminiTtsError(
+		throw new SynthesisError(
 			parsed.error.message ?? "Gemini TTS request failed.",
 			parsed.error.code ?? resp.status,
 		);
 	}
 	if (resp.status < 200 || resp.status >= 300) {
-		throw new GeminiTtsError(
+		throw new SynthesisError(
 			`Gemini TTS request failed with status ${resp.status}.`,
 			resp.status,
 		);
@@ -136,14 +119,14 @@ export async function synthesizeSpeech(
 	const candidate = parsed.candidates?.[0];
 	const finishReason = candidate?.finishReason;
 	if (finishReason && finishReason !== "STOP") {
-		throw new GeminiTtsError(`Gemini TTS stopped early (${finishReason}).`);
+		throw new SynthesisError(`Gemini TTS stopped early (${finishReason}).`);
 	}
 
 	const inlineData = candidate?.content?.parts?.find(
 		(p) => p.inlineData,
 	)?.inlineData;
 	if (!inlineData?.data) {
-		throw new GeminiTtsError("Gemini TTS returned no audio data.");
+		throw new SynthesisError("Gemini TTS returned no audio data.");
 	}
 
 	// The response MIME label is `audio/L16` (big-endian per RFC 2586), but Gemini

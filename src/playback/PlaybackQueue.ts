@@ -1,6 +1,6 @@
 import type { Paragraph, SynthResult } from "../types";
 import { Synthesizer } from "../tts/Synthesizer";
-import { ACTIVE_TTS_MODEL, RequestAbortedError } from "../tts/GeminiTtsClient";
+import { RequestAbortedError } from "../tts/engine/types";
 import type { Player } from "./Player";
 
 export type QueueState =
@@ -240,7 +240,7 @@ export class PlaybackQueue {
 		paragraph: Paragraph,
 		signal: AbortSignal,
 	): Promise<SynthResult[]> {
-		if (paragraph.byteLength > ACTIVE_TTS_MODEL.maxRequestBytes) {
+		if (paragraph.byteLength > this.synthesizer.chunkBudget().max) {
 			return this.synthesizer.synthesizeChunked(
 				paragraph,
 				this.voiceId,

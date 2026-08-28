@@ -3,35 +3,33 @@ import type { Paragraph, SentenceTiming, SynthResult } from "../types";
 import { splitSentences, type Sentence } from "../editor/sentenceSplitter";
 import { cacheKey, sha256Hex } from "./Hash";
 import {
-	ACTIVE_TTS_MODEL,
-	GeminiTtsError,
 	RequestAbortedError,
 	RequestTooLargeError,
-	synthesizeSpeech as defaultSynthesizeSpeech,
-	type GeminiTtsRequest,
-	type SpeechResult,
-} from "./GeminiTtsClient";
+	SynthesisError,
+	type TtsEngine,
+} from "./engine/types";
 import type { Cache } from "./Cache";
 import { anchorSentenceTimings } from "./silenceAnchor";
 
-type SynthesizeFn = (req: GeminiTtsRequest) => Promise<SpeechResult>;
-
 export interface SynthesizerOptions {
-	synthesizeSpeech?: SynthesizeFn;
+	engine?: TtsEngine; // injectable for tests, as synthesizeSpeech was
 }
 
 export class Synthesizer {
 	private inFlight = new Map<string, Promise<SynthResult>>();
 	private oversizeNoticeShown = false;
-	private readonly synthesizeSpeech: SynthesizeFn;
+	private readonly engineOverride: TtsEngine | undefined;
 
 	constructor(
 		private cache: Cache,
-		private getGoogleKey: () => Promise<string>,
+		private selectEngine: () => TtsEngine,
 		opts: SynthesizerOptions = {},
 	) {
-		this.synthesizeSpeech =
-			opts.synthesizeSpeech ?? defaultSynthesizeSpeech;
+		this.engineOverride = opts.engine;
+	}
+
+	chunkBudget(): { max: number; unit: "bytes" | "tokens" } {
+		return this.currentEngine().chunkBudget;
 	}
 
 	async synthesize(
@@ -39,11 +37,17 @@ export class Synthesizer {
 		voiceId: string,
 		signal?: AbortSignal,
 	): Promise<SynthResult> {
-		if (paragraph.byteLength > ACTIVE_TTS_MODEL.maxRequestBytes) {
-			throw new RequestTooLargeError(paragraph.byteLength);
+		const engine = this.currentEngine();
+		if (paragraph.byteLength > engine.chunkBudget.max) {
+			throw new RequestTooLargeError(
+				`Paragraph is ${paragraph.byteLength} ${engine.chunkBudget.unit}, over the per-request cap of ${engine.chunkBudget.max} ${engine.chunkBudget.unit}.`,
+				paragraph.byteLength,
+				engine.chunkBudget.unit,
+			);
 		}
 		const sentences = splitSentences(paragraph);
 		return this.synthesizeOne(
+			engine,
 			paragraph.strippedText,
 			sentences,
 			voiceId,
@@ -56,17 +60,19 @@ export class Synthesizer {
 		voiceId: string,
 		signal?: AbortSignal,
 	): Promise<SynthResult[]> {
+		const engine = this.currentEngine();
 		const sentences = splitSentences(paragraph);
 		const groups = binPackSentences(
 			sentences,
 			paragraph,
-			ACTIVE_TTS_MODEL.maxRequestBytes,
+			engine.chunkBudget.max,
 			() => this.notifyOversizeOnce(paragraph.index),
 		);
 		const results: SynthResult[] = [];
 		for (const group of groups) {
 			const text = group.map((s) => s.text).join(" ");
 			const result = await this.synthesizeOne(
+				engine,
 				text,
 				group,
 				voiceId,
@@ -77,7 +83,12 @@ export class Synthesizer {
 		return results;
 	}
 
+	private currentEngine(): TtsEngine {
+		return this.engineOverride ?? this.selectEngine();
+	}
+
 	private async synthesizeOne(
+		engine: TtsEngine,
 		text: string,
 		sentences: Sentence[],
 		voiceId: string,
@@ -89,6 +100,7 @@ export class Synthesizer {
 		if (existing) return existing;
 
 		const promise = this.runSynthesis(
+			engine,
 			hash,
 			text,
 			sentences,
@@ -102,6 +114,7 @@ export class Synthesizer {
 	}
 
 	private async runSynthesis(
+		engine: TtsEngine,
 		hash: string,
 		text: string,
 		sentences: Sentence[],
@@ -115,33 +128,40 @@ export class Synthesizer {
 
 		if (signal?.aborted) throw new RequestAbortedError();
 
-		const apiKey = await this.getGoogleKey();
-		if (!apiKey)
-			throw new GeminiTtsError("Google API key is not configured.");
-
-		const { audio, durationSec, pcm, sampleRate } =
-			await this.synthesizeSpeech({
-				text,
-				voiceId,
-				apiKey,
-				signal,
-			});
+		const speech = await engine.synthesize({ text, voiceId }, signal);
 		if (signal?.aborted) throw new RequestAbortedError();
 
-		const timings = anchorSentenceTimings(
-			sentences,
-			durationSec,
-			pcm,
-			sampleRate,
-		);
+		const timings =
+			speech.timings ?? this.inferTimings(engine, sentences, speech);
 
 		const result: SynthResult = {
-			audio,
-			audioDurationSec: durationSec,
+			audio: speech.audio,
+			audioDurationSec: speech.durationSec,
 			sentences: timings,
 		};
 		await this.cache.put(hash, text.slice(0, 80), result);
 		return result;
+	}
+
+	private inferTimings(
+		engine: TtsEngine,
+		sentences: Sentence[],
+		speech: {
+			durationSec: number;
+			raw: { data: ArrayBuffer; sampleRate: number } | null;
+		},
+	): SentenceTiming[] {
+		if (!speech.raw) {
+			throw new SynthesisError(
+				`Engine "${engine.id}" returned neither measured timings nor raw audio to infer them from.`,
+			);
+		}
+		return anchorSentenceTimings(
+			sentences,
+			speech.durationSec,
+			speech.raw.data,
+			speech.raw.sampleRate,
+		);
 	}
 
 	private notifyOversizeOnce(paragraphIndex: number): void {
