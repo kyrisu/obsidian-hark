@@ -10,7 +10,9 @@ import { HarkSettingTab } from "./settings";
 import { groupParagraphs, parseParagraphs } from "./editor/paragraphParser";
 import { paragraphsFromSelection } from "./editor/selectionReader";
 import { GeminiEngine } from "./tts/engine/GeminiEngine";
+import { LocalEngine } from "./tts/engine/LocalEngine";
 import type { TtsEngine } from "./tts/engine/types";
+import { ModelStore } from "./tts/local/ModelStore";
 import {
 	activeEditorView,
 	applyHighlight,
@@ -38,6 +40,8 @@ export default class HarkPlugin extends Plugin {
 	cache!: Cache;
 	synthesizer!: Synthesizer;
 	geminiEngine!: GeminiEngine;
+	localEngine!: LocalEngine;
+	modelStore!: ModelStore;
 	player!: Player;
 	playbackQueue: PlaybackQueue | null = null;
 
@@ -53,6 +57,9 @@ export default class HarkPlugin extends Plugin {
 		);
 		await this.cache.init();
 		this.geminiEngine = new GeminiEngine(() => this.getApiKey());
+		this.modelStore = new ModelStore(this.app.vault.adapter);
+		await this.modelStore.init();
+		this.localEngine = new LocalEngine(this.modelStore);
 		this.synthesizer = new Synthesizer(this.cache, () =>
 			this.selectEngine(),
 		);
@@ -216,6 +223,7 @@ export default class HarkPlugin extends Plugin {
 	}
 
 	selectEngine(): TtsEngine {
+		if (this.settings.engine === "local") return this.localEngine;
 		return this.geminiEngine;
 	}
 

@@ -36,4 +36,9 @@ describe("sha256Hex", () => {
 			"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
 		);
 	});
+
+	it("hashes an ArrayBuffer identically to the equivalent UTF-8 string", async () => {
+		const bytes = new TextEncoder().encode("hello");
+		expect(await sha256Hex(bytes.buffer)).toBe(await sha256Hex("hello"));
+	});
 });

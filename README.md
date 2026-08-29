@@ -103,6 +103,27 @@ terms for the Gemini API before using the plugin with sensitive notes; note
 that free-tier and paid-tier data handling differ. No text is sent anywhere
 else, and nothing is sent for paragraphs already in the local cache.
 
+### Local engine: what it downloads, and from where
+
+Hark can optionally read notes with a local speech model that runs entirely on
+your machine instead of Google's. Turning it on from **Settings → Hark →
+Engine** downloads 179 MB (187,964,199 bytes) — the model weights and a
+starter set of voices from Hugging Face (`huggingface.co`), and the
+WebAssembly runtime that executes them from jsDelivr (`cdn.jsdelivr.net`) —
+to `<your-vault>/.hark-cache/local-model/`. The settings panel always shows
+this same figure, computed from the same numbers rather than a separately
+maintained estimate. Nothing is downloaded until you turn the engine on, and
+no note text is ever sent anywhere while using it: reading a note with the
+local engine makes no network request at all. The exact size of each file,
+and the SHA-256 it is verified against after download, are recorded in the
+plugin's source (`src/tts/local/assets.ts`). The download can be cancelled,
+resumes after an interruption, and can be deleted again from the same
+settings panel to reclaim the space.
+
+The local engine currently reads English only and needs a GPU with WebGPU
+support to run at a usable speed; both are stated in the engine selector
+before you download anything.
+
 ## Cache
 
 Synthesised audio (WAV) and sentence-timing data are content-hashed and stored

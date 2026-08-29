@@ -210,3 +210,21 @@
 .tts-settings-status.is-error {
 	color: var(--text-error);
 }
+
+.tts-download-status {
+	margin-left: 8px;
+	font-size: var(--font-ui-smaller);
+	font-variant-numeric: tabular-nums;
+}
+
+.tts-download-status[data-state="ready"] {
+	color: var(--text-success);
+}
+
+.tts-download-status[data-state="error"] {
+	color: var(--text-error);
+}
+
+.tts-download-status[data-state="downloading"] {
+	color: var(--text-accent);
+}
